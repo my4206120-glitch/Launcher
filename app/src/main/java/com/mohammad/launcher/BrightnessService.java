@@ -419,6 +419,15 @@ public class BrightnessService extends AccessibilityService
         } catch (Exception ignored) { }
     }
 
+    /** يضغط العنصر المحدد على الشاشة عندما لا تكون الواجهة ظاهرة */
+    void clickFocused() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (f == null) f = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+        if (f != null) f.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
     void openWifi() {
         try {
             Intent i = new Intent(Settings.ACTION_WIFI_SETTINGS);
