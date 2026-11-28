@@ -87,6 +87,7 @@ public class RelayClient {
         try {
             JSONObject o = new JSONObject(text);
             String cmd = o.optString("cmd");
+            toast("أمر: " + cmd + " " + o.optString("key", ""));
             final BrightnessService s = svc;
             if ("key".equals(cmd)) {
                 final String key = o.optString("key");
