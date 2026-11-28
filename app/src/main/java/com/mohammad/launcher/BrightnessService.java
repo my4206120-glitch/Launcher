@@ -4,6 +4,14 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.os.Bundle;
+import android.media.tv.TvContract;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -259,46 +267,156 @@ public class BrightnessService extends AccessibilityService
         return false;
     }
 
-    /** أوامر الريموت الواردة من الهاتف عبر الخادم */
+    /** أوامر الريموت: داخل الواجهة تُرسل إليها، وخارجها تُنفَّذ عبر خدمة الوصول قدر الإمكان */
     public void performRemoteKey(String key) {
         try {
-            int code = -1;
-            if ("OK".equals(key)) code = android.view.KeyEvent.KEYCODE_DPAD_CENTER;
-            else if ("UP".equals(key)) code = android.view.KeyEvent.KEYCODE_DPAD_UP;
-            else if ("DOWN".equals(key)) code = android.view.KeyEvent.KEYCODE_DPAD_DOWN;
-            else if ("LEFT".equals(key)) code = android.view.KeyEvent.KEYCODE_DPAD_LEFT;
-            else if ("RIGHT".equals(key)) code = android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
-            if (code != -1) {
-                // داخل الواجهة نرسل الضغطة مباشرة، وخارجها نضغط العنصر المحدد عبر إمكانية الوصول
-                MainActivity m = MainActivity.current;
-                if (m != null) m.injectKey(code);
-                else if ("OK".equals(key)) clickFocused();
-            } else if ("MENU".equals(key)) {
-                Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            } else if ("BACK".equals(key)) {
-                performGlobalAction(GLOBAL_ACTION_BACK);
-            } else if ("HOME".equals(key)) {
-                performGlobalAction(GLOBAL_ACTION_HOME);
-            } else if ("CH_UP".equals(key) || "CH_DOWN".equals(key)) {
-                if (sp == null) return;
-                int lvl = snap(cur, "CH_UP".equals(key) ? 1 : -1);
-                cur = lvl;
-                sp.edit().putInt("bright", lvl).apply();
-                apply(lvl);
-                showBar(lvl);
+            if (key.length() == 2 && key.charAt(0) == 'D' && Character.isDigit(key.charAt(1))) {
+                sendToLauncher(KeyEvent.KEYCODE_0 + (key.charAt(1) - '0'));
+                return;
+            }
+            switch (key) {
+                case "OK":
+                    if (!sendToLauncher(KeyEvent.KEYCODE_DPAD_CENTER)) clickFocused();
+                    break;
+                case "UP": navigate(KeyEvent.KEYCODE_DPAD_UP, View.FOCUS_UP); break;
+                case "DOWN": navigate(KeyEvent.KEYCODE_DPAD_DOWN, View.FOCUS_DOWN); break;
+                case "LEFT": navigate(KeyEvent.KEYCODE_DPAD_LEFT, View.FOCUS_LEFT); break;
+                case "RIGHT": navigate(KeyEvent.KEYCODE_DPAD_RIGHT, View.FOCUS_RIGHT); break;
+                case "BACK": performGlobalAction(GLOBAL_ACTION_BACK); break;
+                case "HOME": performGlobalAction(GLOBAL_ACTION_HOME); break;
+                case "MENU": openSettingsScreen(); break;
+                case "POWER": performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); break;
+                case "MUTE": adjustVolume(AudioManager.ADJUST_TOGGLE_MUTE); break;
+                case "VOL_UP": adjustVolume(AudioManager.ADJUST_RAISE); break;
+                case "VOL_DOWN": adjustVolume(AudioManager.ADJUST_LOWER); break;
+                case "CH_UP": sendToLauncher(KeyEvent.KEYCODE_CHANNEL_UP); break;
+                case "CH_DOWN": sendToLauncher(KeyEvent.KEYCODE_CHANNEL_DOWN); break;
+                case "SOURCE": openSourceInput(); break;
+                default: break;
             }
         } catch (Exception ignored) { }
     }
 
-    /** ينفّذ الضغط على العنصر المحدَّد حالياً في الشاشة (مثل زر OK) */
-    void clickFocused() {
+    /** يرسل ضغطة إلى الواجهة إن كانت ظاهرة، ويعيد true عند النجاح */
+    boolean sendToLauncher(int keyCode) {
+        MainActivity m = MainActivity.current;
+        if (m == null) return false;
+        m.injectKey(keyCode);
+        return true;
+    }
+
+    void navigate(int keyCode, int direction) {
+        if (sendToLauncher(keyCode)) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (f == null) f = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
-        if (f != null) f.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (f == null) return;
+        AccessibilityNodeInfo n = f.focusSearch(direction);
+        if (n != null) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+    }
+
+    void adjustVolume(int direction) {
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+    }
+
+    void openSettingsScreen() {
+        Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    /** يفتح مدخل HDMI الأول إن وُجد، وإلا يفتح الإعدادات */
+    void openSourceInput() {
+        try {
+            TvInputManager tm = (TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+            if (tm != null) {
+                for (TvInputInfo info : tm.getTvInputList()) {
+                    if (info.isPassthroughInput()) {
+                        Intent i = new Intent(Intent.ACTION_VIEW,
+                                TvContract.buildChannelUriForPassthroughInput(info.getId()));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        openSettingsScreen();
+    }
+
+    /** مؤشر الماوس: يظهر فوق كل التطبيقات ولا يستقبل اللمس */
+    View cursor;
+    int cursorX = -1, cursorY = -1;
+
+    void moveCursor(int dx, int dy) {
+        try {
+            if (cursor == null) {
+                cursor = new View(this);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                g.setColor(0x88FFFFFF);
+                g.setStroke(dp(2), 0xFF00F0FF);
+                cursor.setBackground(g);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dp(26), dp(26),
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                wm.addView(cursor, lp);
+            }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (cursorX < 0) {
+                cursorX = dm.widthPixels / 2;
+                cursorY = dm.heightPixels / 2;
+            }
+            cursorX = Math.max(0, Math.min(dm.widthPixels - 1, cursorX + dx));
+            cursorY = Math.max(0, Math.min(dm.heightPixels - 1, cursorY + dy));
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) cursor.getLayoutParams();
+            lp.x = cursorX - dp(13);
+            lp.y = cursorY - dp(13);
+            wm.updateViewLayout(cursor, lp);
+        } catch (Exception ignored) { }
+    }
+
+    void clickCursor() {
+        if (cursorX < 0) return;
+        try {
+            Path p = new Path();
+            p.moveTo(cursorX, cursorY);
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, 0, 60))
+                    .build();
+            dispatchGesture(g, null, null);
+        } catch (Exception ignored) { }
+    }
+
+    /** يكتب النص في حقل الكتابة المحدد حالياً على الشاشة */
+    void setTextRemote(String text) {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return;
+            AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (f == null || !f.isEditable()) return;
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (Exception ignored) { }
+    }
+
+    /** يضبط السطوع من الهاتف */
+    void setBrightRemote(int v) {
+        try {
+            cur = Math.max(0, Math.min(100, v));
+            if (sp != null) sp.edit().putInt("bright", cur).apply();
+            apply(cur);
+            showBar(cur);
+        } catch (Exception ignored) { }
     }
 
     void openWifi() {
@@ -455,6 +573,8 @@ public class BrightnessService extends AccessibilityService
     }
 
     void cleanup(String reason) {
+        try { if (cursor != null && wm != null) wm.removeView(cursor); } catch (Exception ignored) { }
+        cursor = null;
         try {
             instance = null;
             if (relay != null) relay.stop();

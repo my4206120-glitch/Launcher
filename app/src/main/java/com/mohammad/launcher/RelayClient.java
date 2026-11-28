@@ -17,7 +17,7 @@ import okhttp3.WebSocketListener;
 /** يبقي الشاشة متصلة بخادم الوسيط، وينفّذ الأوامر التي يرسلها الهاتف */
 public class RelayClient {
     // ضع كلمة السر من Render داخل علامتي التنصيص، ولا تنشر هذا الملف لأحد
-    static final String TOKEN = "Mohammad7yaser2005";
+    static final String TOKEN = "PUT_TOKEN_HERE";
     static final String SERVER = "wss://remote-relay-p7s8.onrender.com/";
 
     private final BrightnessService svc;
@@ -86,9 +86,22 @@ public class RelayClient {
     void handle(String text) {
         try {
             JSONObject o = new JSONObject(text);
-            if ("key".equals(o.optString("cmd"))) {
+            String cmd = o.optString("cmd");
+            final BrightnessService s = svc;
+            if ("key".equals(cmd)) {
                 final String key = o.optString("key");
-                h.post(() -> svc.performRemoteKey(key));
+                h.post(() -> s.performRemoteKey(key));
+            } else if ("bright".equals(cmd)) {
+                final int v = o.optInt("value", 100);
+                h.post(() -> s.setBrightRemote(v));
+            } else if ("mouse".equals(cmd)) {
+                final int dx = o.optInt("dx", 0), dy = o.optInt("dy", 0);
+                h.post(() -> s.moveCursor(dx, dy));
+            } else if ("click".equals(cmd)) {
+                h.post(s::clickCursor);
+            } else if ("text".equals(cmd)) {
+                final String t = o.optString("text", "");
+                h.post(() -> s.setTextRemote(t));
             }
         } catch (Exception ignored) { }
     }
